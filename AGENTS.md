@@ -19,6 +19,8 @@ Both directories are empty at project inception. React is the chosen frontend fr
 
 ## Engineering guidance
 
+- Follow the selected traditional hotel-first page flows in [docs/application-flows.md](docs/application-flows.md). Use Home, Hotel list, Room List, Room checkout/payment, and Manage reservations consistently. Share the login modal and header controls across pages; show outcomes within existing pages.
+
 - Treat the backend as authoritative for availability, booking prices, and booking, payment, and check-in status. The React client displays server outcomes and handles loading, failure, and retry states.
 - Define stay-date boundaries and the property time zone before implementing availability. Enforce the overlap rule in persistence so concurrent bookings cannot reserve the same room for overlapping dates.
 - Model booking, payment, and check-in transitions explicitly. Keep booking and payment outcomes consistent across retries and partial failures. Make payment creation and payment event handling idempotent.
