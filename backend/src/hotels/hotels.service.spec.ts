@@ -1,12 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HotelsService } from './hotels.service.js';
+import { NotFoundException } from '@nestjs/common';
+import { HotelsRepository } from './hotels.repository.js';
 
 describe('HotelsService', () => {
   let service: HotelsService;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
-      providers: [HotelsService],
+      providers: [HotelsService, HotelsRepository],
     }).compile();
 
     service = module.get<HotelsService>(HotelsService);
@@ -15,4 +17,57 @@ describe('HotelsService', () => {
   it('should be defined', () => {
     expect(service).toBeDefined();
   });
+
+  it('creates a hotel and stores it', () => {
+    const dto = {
+      name: 'Grand Hotel',
+      city: 'Barcelona',
+      country: 'Spain',
+      stars: 4
+    }
+
+    const hotel = service.create(dto)
+
+    expect(hotel).toMatchObject(dto);
+    expect(hotel.id).toEqual(expect.any(String))
+    expect(hotel.id).not.toBe('')
+    expect( service.findOne(hotel.id) ).toEqual(hotel)   
+
+  });
+
+  it('updates stars while preserving the other fields', () => {
+    const hotel = service.create({
+      name: 'Grand Hotel',
+      city: 'Barcelona',
+      country: 'Spain',
+      stars: 4
+    })
+
+    const updated = service.update( hotel.id, {stars: 5} )
+
+    expect(updated).toMatchObject({
+      id: hotel.id,
+      name: 'Grand Hotel',
+      city: 'Barcelona',
+      country: 'Spain',
+      stars: 5
+    })
+
+    expect( service.findOne( hotel.id ) ).toEqual(updated)
+  })
+
+  it('removes a hotel so it can no longer be found', () => {
+    const hotel = service.create( {
+      name: 'Grand Hotel',
+      city: 'Barcelona',
+      country: 'Spain',
+      stars: 4
+    } )
+  
+  service.remove(hotel.id)
+ 
+  expect(() => service.findOne(hotel.id) ).toThrow(NotFoundException)
+  })
+
+
 });
