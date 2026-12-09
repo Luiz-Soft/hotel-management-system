@@ -5,3 +5,8 @@ node_modules/
 /backend/dist/
 backend/tsconfig.build.tsbuildinfo
 .env
+
+.agents/skills/prisma-*/
+.claude/skills/prisma-*
+.windsurf/skills/prisma-*
+skills-lock.json
