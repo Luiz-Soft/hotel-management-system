@@ -4,3 +4,4 @@ node_modules/
 
 /backend/dist/
 backend/tsconfig.build.tsbuildinfo
+.env
