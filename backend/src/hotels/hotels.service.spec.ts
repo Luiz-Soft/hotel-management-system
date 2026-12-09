@@ -2,15 +2,19 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { HotelsService } from './hotels.service.js';
 import { NotFoundException } from '@nestjs/common';
 import { HotelsRepository } from './hotels.repository.js';
+import { vi } from 'vitest';
 
 describe('HotelsService', () => {
   let service: HotelsService;
+  let repository: HotelsRepository;
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [HotelsService, HotelsRepository],
     }).compile();
 
+    repository = module.get<HotelsRepository>(HotelsRepository);
+    const updateSpy = vi.spyOn(repository, 'update');
     service = module.get<HotelsService>(HotelsService);
   });
 
@@ -43,8 +47,9 @@ describe('HotelsService', () => {
       stars: 4
     })
 
+const updateSpy = vi.spyOn(repository, 'update');
     const updated = service.update( hotel.id, {stars: 5} )
-
+    expect(updateSpy).toHaveBeenCalledExactlyOnceWith(updated);
     expect(updated).toMatchObject({
       id: hotel.id,
       name: 'Grand Hotel',
