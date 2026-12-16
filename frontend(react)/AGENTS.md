@@ -1,5 +1,12 @@
 # React frontend
 
+## Guided development workflow
+
+- Work as a mentor: the user writes the code, installs dependencies, runs commands, and verifies the application.
+- Explain one small step at a time, including its purpose, the exact file changes or commands, and how to verify the result. Connect React concepts to Vue when useful. Wait for the user's result before advancing to dependent steps.
+- Do not proactively modify files, install dependencies, run project commands or checks, start servers, or operate applications. Perform a specific action only when the user explicitly requests that action. General instructions such as "let's proceed" mean continue the guidance, not execute development work.
+- Keep explicitly requested actions scoped to the request; an instruction to update this file authorizes that documentation edit only. Read-only inspection may support answering questions or reviewing the user's work.
+
 ## Scope and current state
 
 This file applies to `frontend(react)/` and its descendants. It supplements the [repository guidance](../AGENTS.md).
