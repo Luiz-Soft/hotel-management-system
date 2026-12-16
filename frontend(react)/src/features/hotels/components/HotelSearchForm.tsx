@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import type { operations } from '@hotel-management/api-contracts'
+import { useHotelSearchStore } from '../stores/hotel-search.store'
 
-type HotelSeachParams = operations['searchHotels']['parameters']['query']
+type HotelSearchParams = operations['searchHotels']['parameters']['query']
 
 export default function HotelSearchForm(){
     const [error, setError] = useState<string | null>(null)
@@ -20,7 +21,7 @@ export default function HotelSearchForm(){
             return
         }
 
-        const search: HotelSeachParams = {
+        const search: HotelSearchParams = {
             destination: destination.trim(),
             checkIn,
             checkOut,
@@ -30,30 +31,30 @@ export default function HotelSearchForm(){
         console.log('Hotel search:', search)
     }
 
-    const [destination, setDestination] = useState('')
-    const [checkIn, setCheckIn ] = useState('')
-    const [checkOut, setCheckout ] = useState('')
-    const [guests, setGuests ] = useState('1')
+    const destination = useHotelSearchStore((state) => state.destination)
+    const checkIn = useHotelSearchStore((state) => state.checkIn)
+    const checkOut = useHotelSearchStore((state) => state.checkOut) 
+    const guests = useHotelSearchStore((state) => state.guests)
 
-
+    const updateDraft = useHotelSearchStore((state) => state.updateDraft)
 
     return (
         <form aria-label="Hotel search" onSubmit={ handleSubmit } >
 
         <div>
             <label htmlFor="check-in"> Check-in</label>
-            <input id="check-in" name='checkIn' type='date' required value={checkIn} onChange={(event) => setCheckIn(event.currentTarget.value) } />
+            <input id="check-in" name='checkIn' type='date' required value={checkIn} onChange={(event) => updateDraft({ checkIn: event.currentTarget.value }) } />
         </div>
 
 
         <div>
             <label htmlFor="check-out">Check-out</label>
-            <input id="check-out" name="checkOut" type="date" required value={checkOut}  onChange={(event) => setCheckout(event.currentTarget.value)  }  />
+            <input id="check-out" name="checkOut" type="date" required value={checkOut}  onChange={(event) => updateDraft({ checkOut: event.currentTarget.value })  }  />
         </div>
 
         <div>
             <label htmlFor="guests">Guests</label>
-            <input id="guests" name="guests" type="number" min={1} max={100} step={1} required value={guests} onChange={(event) => setGuests(event.currentTarget.value) } />
+            <input id="guests" name="guests" type="number" min={1} max={100} step={1} required value={guests} onChange={(event) => updateDraft({ guests: event.currentTarget.value }) } />
         </div>
 
             <label htmlFor="destination">Destination</label>
@@ -66,7 +67,7 @@ export default function HotelSearchForm(){
         maxLength={200}
         required
         value={destination}
-        onChange={(event) => setDestination(event.currentTarget.value)}
+         onChange={(event) => updateDraft({ destination: event.currentTarget.value })}
       /> {error && <p role="alert" >{error}</p>  }
         <button type="submit">
             search hotels
