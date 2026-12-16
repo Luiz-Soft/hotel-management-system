@@ -16,7 +16,7 @@ The application serves a hotel chain with multiple hotels, each with its own roo
 | `frontend(react)/` | React web client for room search, booking, payment, check-in, and hotel operations |
 | `contracts/` | Design-stage OpenAPI specification, generated TypeScript API types, and integration guide |
 
-The backend uses NestJS 12 with Express, ESM TypeScript, Prisma 7, and PostgreSQL 17 (see `compose.yaml`). The current Hotel CRUD still uses an in-memory repository; the Prisma schema and initial migration exist separately. `frontend(react)/` is empty and React is the selected frontend framework. The payment provider, authentication library, account provisioning, hold duration, and cancellation/refund policies remain open decisions.
+The backend uses NestJS 12 with Express, ESM TypeScript, Prisma 7, and PostgreSQL 17 (see `compose.yaml`). The current Hotel CRUD still uses an in-memory repository; the Prisma schema and initial migration exist separately. React is the selected frontend framework, and `frontend(react)/` has not been scaffolded; its [local AGENTS.md](frontend%28react%29/AGENTS.md) adds frontend-specific guidance. The payment provider, authentication library, account provisioning, hold duration, and cancellation/refund policies remain open decisions.
 
 ## Engineering guidance
 
