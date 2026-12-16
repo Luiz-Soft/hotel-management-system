@@ -98,4 +98,8 @@ flowchart TD
 
 ## Open decisions
 
-Backend stack, database engine, payment provider, authentication implementation, hold duration, and cancellation/refund policies remain undecided. These flows establish product behavior, not an implemented system. Check-in remains in product scope but is outside these four flows.
+The backend now uses NestJS, Prisma, and PostgreSQL; its Hotel CRUD is still in memory. The planned browser API uses server sessions with a secure HttpOnly cookie and a session-bound CSRF token. Payment provider, authentication library and account provisioning, hold duration, cancellation-quote validity, and cancellation/refund policies remain undecided. Property time zones and commercial policies must be configured by the backend. These flows establish product behavior, not an implemented system. Check-in remains in product scope but is outside these four flows.
+
+## API contract
+
+[contracts/openapi.json](../contracts/openapi.json) defines the planned `/api/v1` guest API, with generated TypeScript types and integration details in [contracts/README.md](../contracts/README.md). It maps these existing pages to search, session, hold/quote, hosted payment, reservation polling, and cancellation operations. It also specifies a property-scoped staff check-in action without adding a guest page. The current unversioned `/hotels` CRUD does not yet implement this contract.

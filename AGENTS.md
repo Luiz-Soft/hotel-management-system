@@ -14,12 +14,17 @@ The application serves a hotel chain with multiple hotels, each with its own roo
 | --- | --- |
 | `backend/` | API, booking and payment rules, database schema, migrations, and persistence code |
 | `frontend(react)/` | React web client for room search, booking, payment, check-in, and hotel operations |
+| `contracts/` | Design-stage OpenAPI specification, generated TypeScript API types, and integration guide |
 
-Both directories are empty at project inception. React is the chosen frontend framework. The backend stack, database engine, and payment provider are open decisions.
+The backend uses NestJS 12 with Express, ESM TypeScript, Prisma 7, and PostgreSQL 17 (see `compose.yaml`). The current Hotel CRUD still uses an in-memory repository; the Prisma schema and initial migration exist separately. `frontend(react)/` is empty and React is the selected frontend framework. The payment provider, authentication library, account provisioning, hold duration, and cancellation/refund policies remain open decisions.
 
 ## Engineering guidance
 
 - Follow the selected traditional hotel-first page flows in [docs/application-flows.md](docs/application-flows.md). Use Home, Hotel list, Room List, Room checkout/payment, and Manage reservations consistently. Share the login modal and header controls across pages; show outcomes within existing pages.
+- Treat [contracts/openapi.json](contracts/openapi.json) as the design source for the planned `/api/v1` API. Read [contracts/README.md](contracts/README.md) for page mappings, access, error handling, state transitions, and implementation gaps. These contracts do not mean the endpoints are implemented; the existing unversioned Hotel CRUD has a different shape.
+- API payloads use camelCase, opaque string IDs, property-local stay dates, UTC instants, and integer minor currency units. Prices and transitions remain server-authoritative. The planned browser transport uses an HttpOnly secure server-session cookie and a session-bound CSRF header; no access tokens or payment data belong in browser storage.
+- Regenerate and commit `contracts/api.d.ts` after changing the specification; do not hand-edit generated types. The private contracts package has no runtime client or runtime dependencies. Use Node.js >=22.13 (`contracts/.nvmrc` selects 24), then `cd contracts`, `npm ci`, `npm run generate`, and `npm run check`. The check validates OpenAPI/examples, generated-type freshness, and TypeScript request examples; it does not test the future API implementation.
+- The v1 check-in action is restricted to staff assigned to the reservation property. Account administration, inventory administration, self check-in, and multi-room bookings are outside the current guest API contract.
 
 - Treat the backend as authoritative for availability, booking prices, and booking, payment, and check-in status. The React client displays server outcomes and handles loading, failure, and retry states.
 - Define stay-date boundaries and the property time zone before implementing availability. Enforce the overlap rule in persistence so concurrent bookings cannot reserve the same room for overlapping dates.

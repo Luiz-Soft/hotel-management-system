@@ -1,0 +1,3889 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "Hotel Management API",
+    "version": "0.1.0",
+    "description": "Design contract for the React hotel-first guest flow. This version specifies planned /api/v1 operations, not the current unversioned in-memory /hotels CRUD. Source of truth: contracts/openapi.json. See contracts/README.md for integration, state transitions and implementation gaps.",
+    "license": {
+      "name": "UNLICENSED",
+      "identifier": "LicenseRef-UNLICENSED"
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1",
+      "description": "Planned same-origin API base. For local React development proxy /api to the backend; the current backend has not mounted these routes."
+    }
+  ],
+  "security": [
+    {
+      "SessionCookie": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Session",
+      "description": "Shared header and login modal."
+    },
+    {
+      "name": "Hotels",
+      "description": "Home, Hotel list and Room List."
+    },
+    {
+      "name": "Reservations",
+      "description": "Room checkout/payment and Manage reservations."
+    },
+    {
+      "name": "Payments",
+      "description": "Hosted checkout and authoritative asynchronous payment status."
+    },
+    {
+      "name": "Check-in",
+      "description": "Scoped hotel staff action; no additional guest page."
+    }
+  ],
+  "x-contract-status": "design-not-implemented",
+  "paths": {
+    "/session": {
+      "get": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "getSession",
+        "summary": "Consultar sessão e obter token CSRF",
+        "description": "Public bootstrap for every page and the shared login modal. Returns an anonymous session with HTTP 200 when signed out or expired. May issue an anonymous session cookie; all responses are private and no-store.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Current authenticated or anonymous session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                },
+                "examples": {
+                  "anonymous": {
+                    "$ref": "#/components/examples/AnonymousSession"
+                  },
+                  "authenticated": {
+                    "$ref": "#/components/examples/AuthenticatedSession"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "$ref": "#/components/headers/SessionCookie"
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "login",
+        "summary": "Entrar na conta",
+        "description": "Call GET /session first. Validate the session-bound CSRF token and approved Origin even for anonymous login. Rotate the cookie and CSRF token on success; preserve all booking selections in the client. Unknown accounts and wrong passwords use the same 401 error and comparable verification work.",
+        "security": [
+          {
+            "SessionCookie": [],
+            "CsrfToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated session; use its new CSRF token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                },
+                "examples": {
+                  "authenticated": {
+                    "$ref": "#/components/examples/AuthenticatedSession"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "$ref": "#/components/headers/SessionCookie"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Session"
+        ],
+        "operationId": "logout",
+        "summary": "Encerrar sessão",
+        "description": "Invalidate the server session before clearing the cookie and returning 204. A missing or already expired session also returns 204 without requiring reauthentication or a live CSRF token. Validate CSRF for a live session. On failure retain the signed-in UI and offer retry.",
+        "security": [
+          {
+            "SessionCookie": [],
+            "CsrfToken": []
+          },
+          {}
+        ],
+        "responses": {
+          "204": {
+            "description": "Session invalidated or already absent. Empty body. Expire the session cookie.",
+            "headers": {
+              "Set-Cookie": {
+                "$ref": "#/components/headers/SessionCookie"
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/hotels": {
+      "get": {
+        "tags": [
+          "Hotels"
+        ],
+        "operationId": "searchHotels",
+        "summary": "Buscar hotéis disponíveis",
+        "description": "Hotel list search, sorted by property name then ID for stable pagination. destination is a trimmed, case-insensitive substring matched against hotel name or city. Return only properties with at least one specific room accommodating all guests for the full stay. Results are indicative; there is no inventory hold. Exclude candidate properties where checkIn has already passed in their local time zone; do not fail valid candidates in other zones. Invalid date ordering is rejected globally with 422.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "destination",
+            "in": "query",
+            "required": true,
+            "description": "Hotel name or city; trimmed value must not be empty.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "$ref": "#/components/parameters/CheckIn"
+          },
+          {
+            "$ref": "#/components/parameters/CheckOut"
+          },
+          {
+            "$ref": "#/components/parameters/Guests"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Available properties and lowest full-stay totals.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HotelSearchPage"
+                },
+                "examples": {
+                  "results": {
+                    "$ref": "#/components/examples/HotelSearch"
+                  },
+                  "empty": {
+                    "$ref": "#/components/examples/NoHotels"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/hotels/{hotelId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/HotelId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Hotels"
+        ],
+        "operationId": "getHotel",
+        "summary": "Consultar um hotel",
+        "description": "Public property information used by Room List and checkout. Does not reserve inventory.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Property details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Hotel"
+                },
+                "examples": {
+                  "hotel": {
+                    "$ref": "#/components/examples/Hotel"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/hotels/{hotelId}/rooms": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/HotelId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Hotels"
+        ],
+        "operationId": "searchRooms",
+        "summary": "Buscar quartos disponíveis no hotel",
+        "description": "Room List returns specific rooms available over [checkIn, checkOut), ordered by full-stay total then room ID. A room can disappear before checkout; POST /reservations revalidates and holds inventory atomically.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CheckIn"
+          },
+          {
+            "$ref": "#/components/parameters/CheckOut"
+          },
+          {
+            "$ref": "#/components/parameters/Guests"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Rooms with indicative full price breakdowns.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoomSearchPage"
+                },
+                "examples": {
+                  "results": {
+                    "$ref": "#/components/examples/RoomSearch"
+                  },
+                  "empty": {
+                    "$ref": "#/components/examples/NoRooms"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/reservations": {
+      "get": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "listReservations",
+        "summary": "Listar minhas reservas",
+        "description": "Manage reservations lists only reservations owned by the authenticated account, newest createdAt then ID first. No userId filter is accepted. An empty list returns 200. Status filtering never broadens ownership access.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Optional exact booking status.",
+            "schema": {
+              "$ref": "#/components/schemas/ReservationStatus"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Owned reservations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReservationPage"
+                },
+                "examples": {
+                  "results": {
+                    "$ref": "#/components/examples/Reservations"
+                  },
+                  "empty": {
+                    "$ref": "#/components/examples/NoReservations"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "createReservation",
+        "summary": "Criar reserva temporária e cotação",
+        "description": "Requires login. Atomically recheck property, room, local dates, occupancy and price; acquire a non-overlapping room hold and return the immutable authoritative quote. A concurrent losing request receives 409 ROOM_UNAVAILABLE. Do not charge on this operation. Starting payment requires acceptance of this returned quote.",
+        "security": [
+          {
+            "SessionCookie": [],
+            "CsrfToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReservationRequest"
+              },
+              "examples": {
+                "request": {
+                  "$ref": "#/components/examples/CreateReservation"
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Hold and server quote created.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reservation"
+                },
+                "examples": {
+                  "held": {
+                    "$ref": "#/components/examples/HeldReservation"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/reservations/{reservationId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReservationId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "getReservation",
+        "summary": "Consultar estado da reserva",
+        "description": "Owner may read; staff may read only for an assigned property. Return 404 for another guest or another property. Refresh effective expiry before responding. After a provider return, reload this resource and display its authoritative status. Poll only while payment/refund is pending or refund retry is in progress; honor Retry-After, stop on unmount/logout and slow down while the tab is hidden.",
+        "responses": {
+          "200": {
+            "description": "Current state; Retry-After is supplied while asynchronous work remains.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reservation"
+                },
+                "examples": {
+                  "held": {
+                    "$ref": "#/components/examples/HeldReservation"
+                  },
+                  "pending": {
+                    "$ref": "#/components/examples/PendingReservation"
+                  },
+                  "confirmed": {
+                    "$ref": "#/components/examples/ConfirmedReservation"
+                  },
+                  "expired": {
+                    "$ref": "#/components/examples/ExpiredReservation"
+                  },
+                  "failed": {
+                    "$ref": "#/components/examples/FailedReservation"
+                  },
+                  "cancelled": {
+                    "$ref": "#/components/examples/CancelledReservation"
+                  },
+                  "refundFailed": {
+                    "$ref": "#/components/examples/FailedRefundReservation"
+                  },
+                  "checkedIn": {
+                    "$ref": "#/components/examples/CheckedInReservation"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/reservations/{reservationId}/payments": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReservationId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Payments"
+        ],
+        "operationId": "createPayment",
+        "summary": "Iniciar pagamento hospedado",
+        "description": "Owner only. Verify the unexpired HELD reservation and acceptedQuoteId. Persist one canonical payment attempt before contacting the provider, using a stable provider idempotency key. Transition to PAYMENT_PENDING. If provider creation is unresolved, return PENDING with checkoutUrl=null and poll the payment resource. A new key for an existing active attempt returns that same payment (200), never a second charge. A verified failed payment releases the hold; retrying payment then requires a new reservation and new quote. Redirect URLs are configured and allowlisted by the backend, never supplied by this request.",
+        "security": [
+          {
+            "SessionCookie": [],
+            "CsrfToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePaymentRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing active attempt returned without a duplicate charge.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "examples": {
+                  "pending": {
+                    "$ref": "#/components/examples/PendingPayment"
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Canonical payment attempt created, possibly still being provisioned.",
+            "headers": {
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "examples": {
+                  "ready": {
+                    "$ref": "#/components/examples/PendingPayment"
+                  },
+                  "provisioning": {
+                    "$ref": "#/components/examples/PaymentBeingCreated"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/payments/{paymentId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/PaymentId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Payments"
+        ],
+        "operationId": "getPayment",
+        "summary": "Consultar tentativa de pagamento",
+        "description": "Reservation owner only. Poll while PENDING and checkoutUrl is null. A SUCCEEDED payment must still be followed by GET /reservations/{reservationId}: an expired or cancelled reservation cannot be confirmed by a late charge and will require refund reconciliation.",
+        "responses": {
+          "200": {
+            "description": "Authoritative payment state; Retry-After while pending.",
+            "headers": {
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "examples": {
+                  "pending": {
+                    "$ref": "#/components/examples/PendingPayment"
+                  },
+                  "succeeded": {
+                    "$ref": "#/components/examples/SuccessfulPayment"
+                  },
+                  "failed": {
+                    "$ref": "#/components/examples/FailedPayment"
+                  },
+                  "expired": {
+                    "$ref": "#/components/examples/ExpiredPayment"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/reservations/{reservationId}/cancellation-quote": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReservationId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "getCancellationQuote",
+        "summary": "Consultar taxa e reembolso para cancelamento",
+        "description": "Owner only. Validate cancellation policy before revealing terms. Return a short-lived quote bound to the current payment state, booking version and policy. This is a safe read; the ID can be an opaque signed quote token. Disallowed cancellation yields 409 CANCELLATION_NOT_ALLOWED. HELD and PAYMENT_PENDING reservations may be abandoned with zero fee for unsettled amounts.",
+        "responses": {
+          "200": {
+            "description": "Exact terms to display before explicit confirmation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancellationQuote"
+                },
+                "examples": {
+                  "terms": {
+                    "$ref": "#/components/examples/CancellationQuote"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/reservations/{reservationId}/cancellations": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReservationId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Reservations"
+        ],
+        "operationId": "cancelReservation",
+        "summary": "Cancelar reserva com condições aceitas",
+        "description": "Owner only. Revalidate the accepted cancellation quote inside the transaction; reject expired/stale terms with 409 and require a new explicit review. Atomically mark CANCELLED and release inventory; request the refund once using durable reconciliation. Return cancellation immediately with refund PENDING, SUCCEEDED or FAILED. Cancellation remains effective if the provider is unavailable. Repeated cancellation of an already cancelled reservation returns 200 without another release or refund. A late successful pending charge is refunded in full without restoring the booking.",
+        "security": [
+          {
+            "SessionCookie": [],
+            "CsrfToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelReservationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Cancellation applied; refund completion has its own status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reservation"
+                },
+                "examples": {
+                  "cancelled": {
+                    "$ref": "#/components/examples/CancelledReservation"
+                  },
+                  "refundFailed": {
+                    "$ref": "#/components/examples/FailedRefundReservation"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/reservations/{reservationId}/check-in": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/ReservationId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Check-in"
+        ],
+        "operationId": "checkInReservation",
+        "summary": "Registrar check-in pela equipe do hotel",
+        "description": "Staff assigned to the property only; guests receive 403 before private details are disclosed. Require CONFIRMED with verified SUCCEEDED payment, no cancellation, and now within [checkIn at checkInLocalTime, checkOut at checkOutLocalTime) in the saved property time zone. Check state and window atomically. Already CHECKED_IN returns 200 with its original checkedInAt and has no repeated effect. Early-check-in overrides and online guest self-check-in are outside v1.",
+        "security": [
+          {
+            "SessionCookie": [],
+            "CsrfToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Check-in applied or already recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reservation"
+                },
+                "examples": {
+                  "checkedIn": {
+                    "$ref": "#/components/examples/CheckedInReservation"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "SessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-hotel_session",
+        "description": "Opaque server session, HttpOnly; Secure; SameSite=Lax; Path=/; no Domain. GET /session also issues anonymous CSRF bootstrap sessions. Protected operations require an authenticated session. Credentials must be included in fetch. Authentication internals/provider remain open."
+      },
+      "CsrfToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-CSRF-Token",
+        "description": "Synchronizer token from GET/POST /session, bound to the accompanying session cookie. Validate approved Origin on all mutations, including login. Anonymous/missing-session logout is a no-op."
+      }
+    },
+    "parameters": {
+      "HotelId": {
+        "name": "hotelId",
+        "in": "path",
+        "required": true,
+        "description": "Property identifier.",
+        "schema": {
+          "$ref": "#/components/schemas/Id"
+        }
+      },
+      "ReservationId": {
+        "name": "reservationId",
+        "in": "path",
+        "required": true,
+        "description": "Private reservation identifier.",
+        "schema": {
+          "$ref": "#/components/schemas/Id"
+        }
+      },
+      "PaymentId": {
+        "name": "paymentId",
+        "in": "path",
+        "required": true,
+        "description": "Private payment identifier.",
+        "schema": {
+          "$ref": "#/components/schemas/Id"
+        }
+      },
+      "CheckIn": {
+        "name": "checkIn",
+        "in": "query",
+        "required": true,
+        "description": "Inclusive arrival date, in each candidate property time zone. Must not be in the past locally.",
+        "schema": {
+          "$ref": "#/components/schemas/StayDate"
+        }
+      },
+      "CheckOut": {
+        "name": "checkOut",
+        "in": "query",
+        "required": true,
+        "description": "Exclusive departure date; must be after checkIn.",
+        "schema": {
+          "$ref": "#/components/schemas/StayDate"
+        }
+      },
+      "Guests": {
+        "name": "guests",
+        "in": "query",
+        "required": true,
+        "description": "Total occupants for one room.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "Page": {
+        "name": "page",
+        "in": "query",
+        "description": "1-based page. Out-of-range pages return an empty items array.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1
+        }
+      },
+      "PageSize": {
+        "name": "pageSize",
+        "in": "query",
+        "description": "Maximum items returned per page.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        }
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "description": "UUID generated once per logical mutation. Scope: authenticated account + method + path. Retain the result for at least 24 hours. Retry the identical body and key after a network error; a different payload yields 409 IDEMPOTENCY_CONFLICT. An in-progress identical request yields 409 REQUEST_IN_PROGRESS and Retry-After. Replay returns the original HTTP status/body, not necessarily the latest resource state; GET the resource for current status.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "headers": {
+      "RetryAfter": {
+        "description": "Optional on pending resources, required on 429 and REQUEST_IN_PROGRESS. Positive delay in seconds before retrying or polling.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "example": 3
+      },
+      "Location": {
+        "description": "Relative /api/v1 URL of the created reservation or canonical payment resource.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "/api/v1/reservations/reservation_001"
+      },
+      "SessionCookie": {
+        "description": "Opaque session cookie. HttpOnly; Secure; SameSite=Lax; Path=/; no Domain. Issue an anonymous session on bootstrap if needed, rotate on login, expire on logout. Never expose its value to JavaScript.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "__Host-hotel_session=opaque-example; Path=/; HttpOnly; Secure; SameSite=Lax"
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "400 VALIDATION_ERROR: malformed JSON, unknown fields, wrong types, malformed or impossible calendar dates, or invalid parameters. No mutation is applied.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "InvalidInput": {
+                "$ref": "#/components/examples/InvalidInput"
+              }
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "401 UNAUTHENTICATED, or INVALID_CREDENTIALS on login. Protected data is not returned.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "Unauthenticated": {
+                "$ref": "#/components/examples/Unauthenticated"
+              },
+              "InvalidCredentials": {
+                "$ref": "#/components/examples/InvalidCredentials"
+              }
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "403 CSRF_INVALID or FORBIDDEN: invalid CSRF/Origin or a role cannot perform the action.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "Forbidden": {
+                "$ref": "#/components/examples/Forbidden"
+              },
+              "CsrfInvalid": {
+                "$ref": "#/components/examples/CsrfInvalid"
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "404 NOT_FOUND: missing resource or unavailable ownership/property scope; do not reveal another guest resource.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "NotFound": {
+                "$ref": "#/components/examples/NotFound"
+              }
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "409 business/state conflict. Codes: ROOM_UNAVAILABLE, HOLD_EXPIRED, QUOTE_NOT_ACCEPTED, INVALID_RESERVATION_STATE, CANCELLATION_NOT_ALLOWED, CANCELLATION_QUOTE_EXPIRED, CANCELLATION_QUOTE_STALE, CHECK_IN_NOT_ALLOWED, IDEMPOTENCY_CONFLICT, REQUEST_IN_PROGRESS. Retry-After is present for REQUEST_IN_PROGRESS; changed terms require explicit review.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "RoomUnavailable": {
+                "$ref": "#/components/examples/RoomUnavailable"
+              },
+              "HoldExpired": {
+                "$ref": "#/components/examples/HoldExpired"
+              },
+              "CancellationStale": {
+                "$ref": "#/components/examples/CancellationStale"
+              },
+              "RequestInProgress": {
+                "$ref": "#/components/examples/RequestInProgress"
+              }
+            }
+          }
+        }
+      },
+      "Unprocessable": {
+        "description": "422 INVALID_STAY or GUEST_LIMIT_EXCEEDED: correctly formatted fields violate stay or room-capacity rules. No inventory is acquired.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "InvalidStay": {
+                "$ref": "#/components/examples/InvalidStay"
+              }
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "429 RATE_LIMITED. Honor Retry-After and reuse any existing idempotency key.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "RateLimited": {
+                "$ref": "#/components/examples/RateLimited"
+              }
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "500 INTERNAL_ERROR. Safe generic failure; mutation outcome can be uncertain, so retry an identical mutation with the same idempotency key.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "InternalError": {
+                "$ref": "#/components/examples/InternalError"
+              }
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "503 PAYMENT_PROVIDER_UNAVAILABLE or SERVICE_UNAVAILABLE. Use only if no provider outcome is uncertain; otherwise retain and return the PENDING canonical payment. Retry with the same key.",
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "examples": {
+              "Unavailable": {
+                "$ref": "#/components/examples/Unavailable"
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Id": {
+        "type": "string",
+        "description": "Opaque, case-sensitive identifier. Do not parse it or assume UUID format.",
+        "minLength": 1,
+        "maxLength": 128,
+        "examples": [
+          "hotel_barcelona"
+        ]
+      },
+      "StayDate": {
+        "type": "string",
+        "description": "Valid calendar date in YYYY-MM-DD, interpreted in the property time zone, without a UTC conversion.",
+        "format": "date",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+        "examples": [
+          "2027-02-10"
+        ]
+      },
+      "Money": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "amount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Integer minor currency units, using the ISO 4217 currency exponent. Never a floating-point major-unit amount.",
+            "examples": [
+              26400
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO 4217 currency code. Use its exponent for display; not every currency has two decimal places.",
+            "pattern": "^[A-Z]{3}$",
+            "examples": [
+              "EUR"
+            ]
+          }
+        }
+      },
+      "Image": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "alt"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Public HTTPS image URL.",
+            "format": "uri",
+            "pattern": "^https://"
+          },
+          "alt": {
+            "type": "string",
+            "description": "Accessible image description.",
+            "minLength": 1
+          }
+        }
+      },
+      "HotelSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Property snapshot. Reservation snapshots preserve the terms used at booking.",
+        "required": [
+          "id",
+          "name",
+          "city",
+          "country",
+          "stars",
+          "timeZone",
+          "checkInLocalTime",
+          "checkOutLocalTime"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "description": "Property display name.",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "city": {
+            "type": "string",
+            "description": "City display name.",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "country": {
+            "type": "string",
+            "description": "Country display name, consistent with the existing Hotel model.",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "stars": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "Required IANA property time zone; never infer it from the browser.",
+            "examples": [
+              "Europe/Madrid"
+            ],
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "checkInLocalTime": {
+            "type": "string",
+            "description": "Start of the check-in window on checkIn, in the property time zone.",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "examples": [
+              "15:00"
+            ]
+          },
+          "checkOutLocalTime": {
+            "type": "string",
+            "description": "End of the check-in window on checkOut, in the property time zone.",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "examples": [
+              "11:00"
+            ]
+          }
+        }
+      },
+      "Hotel": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "city",
+          "country",
+          "stars",
+          "timeZone",
+          "checkInLocalTime",
+          "checkOutLocalTime",
+          "description",
+          "currency",
+          "address",
+          "amenities",
+          "images"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "description": "Property display name.",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "city": {
+            "type": "string",
+            "description": "City display name.",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "country": {
+            "type": "string",
+            "description": "Country display name, consistent with the existing Hotel model.",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "stars": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "Required IANA property time zone; never infer it from the browser.",
+            "examples": [
+              "Europe/Madrid"
+            ],
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "checkInLocalTime": {
+            "type": "string",
+            "description": "Start of the check-in window on checkIn, in the property time zone.",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "examples": [
+              "15:00"
+            ]
+          },
+          "checkOutLocalTime": {
+            "type": "string",
+            "description": "End of the check-in window on checkOut, in the property time zone.",
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "examples": [
+              "11:00"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "description": "Property description."
+          },
+          "currency": {
+            "type": "string",
+            "description": "Currency of all offers for this property.",
+            "pattern": "^[A-Z]{3}$",
+            "examples": [
+              "EUR"
+            ]
+          },
+          "address": {
+            "type": "string",
+            "description": "Human-readable postal address."
+          },
+          "amenities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Amenity display label."
+            }
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Image"
+            }
+          }
+        }
+      },
+      "RoomSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "hotelId",
+          "name",
+          "maxGuests"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "hotelId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "description": "Room display name.",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxGuests": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "Room": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "hotelId",
+          "name",
+          "maxGuests",
+          "description",
+          "beds",
+          "amenities",
+          "images"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "hotelId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "type": "string",
+            "description": "Room display name.",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxGuests": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "description": {
+            "type": "string",
+            "description": "Room description."
+          },
+          "beds": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "type",
+                "quantity"
+              ],
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "description": "Bed type.",
+                  "enum": [
+                    "SINGLE",
+                    "DOUBLE",
+                    "QUEEN",
+                    "KING",
+                    "SOFA_BED"
+                  ]
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "minItems": 1
+          },
+          "amenities": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Amenity display label."
+            }
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Image"
+            }
+          }
+        }
+      },
+      "Stay": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "checkIn",
+          "checkOut",
+          "guests",
+          "nights"
+        ],
+        "properties": {
+          "checkIn": {
+            "$ref": "#/components/schemas/StayDate"
+          },
+          "checkOut": {
+            "$ref": "#/components/schemas/StayDate"
+          },
+          "guests": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Total occupants, including children. Age-specific pricing is outside v1."
+          },
+          "nights": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Number of calendar nights in [checkIn, checkOut); not elapsed hours divided by 24."
+          }
+        }
+      },
+      "PriceBreakdown": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "All money uses one currency. Sum nightly accommodation amounts into subtotal; total = subtotal + taxes. Every mandatory charge is included. The server calculates and rounds each amount.",
+        "required": [
+          "nightlyRates",
+          "subtotal",
+          "taxes",
+          "total"
+        ],
+        "properties": {
+          "nightlyRates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "date",
+                "accommodation"
+              ],
+              "properties": {
+                "date": {
+                  "$ref": "#/components/schemas/StayDate"
+                },
+                "accommodation": {
+                  "$ref": "#/components/schemas/Money"
+                }
+              }
+            },
+            "minItems": 1
+          },
+          "subtotal": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "taxes": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "total": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "Pagination": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "page",
+          "pageSize",
+          "totalItems",
+          "totalPages"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "totalItems": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "totalPages": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ceil(totalItems / pageSize), or 0 for an empty result."
+          }
+        }
+      },
+      "HotelSearchPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stay",
+          "items",
+          "pagination"
+        ],
+        "properties": {
+          "stay": {
+            "$ref": "#/components/schemas/Stay"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "startingAt is the lowest full-stay total for one available room that accommodates all guests; it is not a nightly price or a hold.",
+              "required": [
+                "hotel",
+                "startingAt"
+              ],
+              "properties": {
+                "hotel": {
+                  "$ref": "#/components/schemas/Hotel"
+                },
+                "startingAt": {
+                  "$ref": "#/components/schemas/Money"
+                }
+              }
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        }
+      },
+      "RoomSearchPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "hotelId",
+          "stay",
+          "items",
+          "pagination"
+        ],
+        "properties": {
+          "hotelId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "stay": {
+            "$ref": "#/components/schemas/Stay"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Indicative availability and price. Only creating a reservation atomically holds the specific room and freezes its quote.",
+              "required": [
+                "room",
+                "price"
+              ],
+              "properties": {
+                "room": {
+                  "$ref": "#/components/schemas/Room"
+                },
+                "price": {
+                  "$ref": "#/components/schemas/PriceBreakdown"
+                }
+              }
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "fullName",
+          "email",
+          "role",
+          "hotelIds"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "fullName": {
+            "type": "string",
+            "description": "Account display name.",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "email": {
+            "type": "string",
+            "description": "Account email address.",
+            "format": "email",
+            "maxLength": 254
+          },
+          "role": {
+            "type": "string",
+            "description": "UI hint only; the server enforces permissions.",
+            "enum": [
+              "GUEST",
+              "STAFF"
+            ]
+          },
+          "hotelIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "uniqueItems": true,
+            "description": "Staff property assignments; empty for guests. Never use client values to authorize a request."
+          }
+        }
+      },
+      "Session": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "A signed-out session has user=null and expiresAt=null, with a usable CSRF token for login. Login rotates the cookie and CSRF token.",
+        "required": [
+          "user",
+          "csrfToken",
+          "expiresAt"
+        ],
+        "properties": {
+          "user": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/User"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "csrfToken": {
+            "type": "string",
+            "description": "Opaque synchronizer token tied to the current anonymous or authenticated session. Keep it in memory and send it as X-CSRF-Token on mutations.",
+            "minLength": 1
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Authenticated session expiration in UTC; null when user is null.",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Account email address.",
+            "format": "email",
+            "maxLength": 254
+          },
+          "password": {
+            "type": "string",
+            "description": "Account password; never log or echo it.",
+            "format": "password",
+            "minLength": 1,
+            "maxLength": 1024,
+            "writeOnly": true
+          }
+        }
+      },
+      "GuestContact": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fullName",
+          "email"
+        ],
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "description": "Lead guest full name.",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "email": {
+            "type": "string",
+            "description": "Booking contact email.",
+            "format": "email",
+            "maxLength": 254
+          },
+          "phone": {
+            "type": "string",
+            "description": "International phone number.",
+            "pattern": "^\\+[1-9][0-9]{6,14}$"
+          }
+        }
+      },
+      "CreateReservationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Single room per reservation. The owner is the authenticated account, never an owner ID sent in the body. Room must belong to hotelId. No client-supplied prices or statuses are accepted.",
+        "required": [
+          "hotelId",
+          "roomId",
+          "checkIn",
+          "checkOut",
+          "guests",
+          "guest"
+        ],
+        "properties": {
+          "hotelId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "roomId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "checkIn": {
+            "$ref": "#/components/schemas/StayDate"
+          },
+          "checkOut": {
+            "$ref": "#/components/schemas/StayDate"
+          },
+          "guests": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "guest": {
+            "$ref": "#/components/schemas/GuestContact"
+          }
+        }
+      },
+      "CancellationPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "summary",
+          "freeCancellationUntil"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string",
+            "description": "Full human-readable cancellation terms fixed by this quote, including any fees.",
+            "minLength": 1
+          },
+          "freeCancellationUntil": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Exact free-cancellation deadline, or null if no free period applies.",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Quote": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Immutable server quote for this room, stay, occupancy and cancellation terms. Payment requires explicit acceptance of this quote ID.",
+        "required": [
+          "id",
+          "expiresAt",
+          "price",
+          "cancellationPolicy"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "Same deadline as holdExpiresAt. At now >= expiresAt the quote and hold are invalid.",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "price": {
+            "$ref": "#/components/schemas/PriceBreakdown"
+          },
+          "cancellationPolicy": {
+            "$ref": "#/components/schemas/CancellationPolicy"
+          }
+        }
+      },
+      "ReservationStatus": {
+        "type": "string",
+        "description": "Inventory is held only by unexpired HELD/PAYMENT_PENDING and CONFIRMED reservations. FAILED releases inventory after a verified payment failure. Terminal reservations cannot be revived by late provider events.",
+        "enum": [
+          "HELD",
+          "PAYMENT_PENDING",
+          "CONFIRMED",
+          "CANCELLED",
+          "EXPIRED",
+          "FAILED"
+        ]
+      },
+      "Payment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "reservationId",
+          "status",
+          "amount",
+          "checkoutUrl",
+          "expiresAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reservationId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "status": {
+            "type": "string",
+            "description": "Authoritative server state after verified provider events or server-side verification. PENDING does not mean a confirmed booking.",
+            "enum": [
+              "PENDING",
+              "SUCCEEDED",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "checkoutUrl": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Provider-hosted HTTPS payment URL. Null while creation is unresolved and after a terminal outcome. Never send card data to this API.",
+                "format": "uri",
+                "pattern": "^https://"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "Provider checkout expiration, at or before the hold deadline; null while session creation is unresolved. A non-null checkoutUrl requires a non-null expiresAt.",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Creation time in UTC.",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Last update in UTC.",
+            "format": "date-time",
+            "pattern": "Z$"
+          }
+        }
+      },
+      "CreatePaymentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "The ID of the quote displayed and explicitly accepted by the guest. The server derives the price, currency and redirect URLs.",
+        "required": [
+          "acceptedQuoteId"
+        ],
+        "properties": {
+          "acceptedQuoteId": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      },
+      "Refund": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "paymentId",
+          "reason",
+          "status",
+          "amount",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "paymentId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reason": {
+            "type": "string",
+            "description": "A successful charge received after a hold was released is refunded in full as LATE_PAYMENT.",
+            "enum": [
+              "CANCELLATION",
+              "LATE_PAYMENT"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "Independent from reservation cancellation. Backend reconciliation retries failed refunds without creating duplicate refunds.",
+            "enum": [
+              "PENDING",
+              "SUCCEEDED",
+              "FAILED"
+            ]
+          },
+          "amount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Creation time in UTC.",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Last update in UTC.",
+            "format": "date-time",
+            "pattern": "Z$"
+          }
+        }
+      },
+      "CheckIn": {
+        "description": "Only scoped staff can check in a paid, confirmed reservation during the configured property-local window. Repeated check-in is a no-op.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/NotCheckedIn"
+          },
+          {
+            "$ref": "#/components/schemas/CheckedIn"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "status",
+          "mapping": {
+            "NOT_CHECKED_IN": "#/components/schemas/NotCheckedIn",
+            "CHECKED_IN": "#/components/schemas/CheckedIn"
+          }
+        }
+      },
+      "ReservationActions": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Server hints for this caller at response time. The server must revalidate every mutation even if a hint was true.",
+        "required": [
+          "canPay",
+          "canCancel",
+          "canCheckIn"
+        ],
+        "properties": {
+          "canPay": {
+            "type": "boolean",
+            "description": "True only when this caller can start payment on an unexpired HELD reservation."
+          },
+          "canCancel": {
+            "type": "boolean",
+            "description": "True when this caller may request cancellation terms. This does not imply free cancellation."
+          },
+          "canCheckIn": {
+            "type": "boolean",
+            "description": "True only for staff assigned to this property when payment, booking and time-window checks pass."
+          }
+        }
+      },
+      "Cancellation": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Accepted cancellation amounts based on money already collected. A later successful pending charge is refunded separately in full as LATE_PAYMENT.",
+        "required": [
+          "cancelledAt",
+          "fee",
+          "refundAmount"
+        ],
+        "properties": {
+          "cancelledAt": {
+            "type": "string",
+            "description": "Time inventory was atomically released.",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "fee": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "refundAmount": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Guest-provided cancellation reason.",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      },
+      "Reservation": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Private reservation snapshot. A SUCCEEDED payment alone cannot revive expired/cancelled inventory. The UI considers the booking confirmed only when status is CONFIRMED.",
+        "required": [
+          "id",
+          "reference",
+          "status",
+          "hotel",
+          "room",
+          "stay",
+          "guest",
+          "quote",
+          "holdExpiresAt",
+          "payment",
+          "refund",
+          "cancellation",
+          "checkIn",
+          "actions",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Human-readable reservation reference; never an authentication credential.",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "status": {
+            "$ref": "#/components/schemas/ReservationStatus"
+          },
+          "hotel": {
+            "$ref": "#/components/schemas/HotelSummary"
+          },
+          "room": {
+            "$ref": "#/components/schemas/RoomSummary"
+          },
+          "stay": {
+            "$ref": "#/components/schemas/Stay"
+          },
+          "guest": {
+            "$ref": "#/components/schemas/GuestContact"
+          },
+          "quote": {
+            "$ref": "#/components/schemas/Quote"
+          },
+          "holdExpiresAt": {
+            "type": "string",
+            "description": "Original hold deadline in UTC, preserved in terminal states. Expiry is enforced transactionally, independently of scheduled cleanup.",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Payment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refund": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Refund"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancellation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cancellation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checkIn": {
+            "$ref": "#/components/schemas/CheckIn"
+          },
+          "actions": {
+            "$ref": "#/components/schemas/ReservationActions"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "Creation time in UTC.",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "updatedAt": {
+            "type": "string",
+            "description": "Last state change in UTC.",
+            "format": "date-time",
+            "pattern": "Z$"
+          }
+        }
+      },
+      "ReservationPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "pagination"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Reservation"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        }
+      },
+      "CancellationQuote": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Ownership and policy have already been checked. Fee + refund equals the settled amount collected at quote time. HELD/PAYMENT_PENDING cancellations have zero fee/refund before settlement; a late charge is refunded in full.",
+        "required": [
+          "id",
+          "reservationId",
+          "expiresAt",
+          "fee",
+          "refund"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reservationId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "expiresAt": {
+            "type": "string",
+            "description": "Acceptance deadline for these exact terms.",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "fee": {
+            "$ref": "#/components/schemas/Money"
+          },
+          "refund": {
+            "$ref": "#/components/schemas/Money"
+          }
+        }
+      },
+      "CancelReservationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "acceptedCancellationQuoteId"
+        ],
+        "properties": {
+          "acceptedCancellationQuoteId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional explanation.",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Stable machine-readable code. Clients must provide a fallback for codes added in a compatible contract update.",
+        "enum": [
+          "VALIDATION_ERROR",
+          "INVALID_STAY",
+          "GUEST_LIMIT_EXCEEDED",
+          "INVALID_CREDENTIALS",
+          "UNAUTHENTICATED",
+          "CSRF_INVALID",
+          "FORBIDDEN",
+          "NOT_FOUND",
+          "ROOM_UNAVAILABLE",
+          "HOLD_EXPIRED",
+          "QUOTE_NOT_ACCEPTED",
+          "INVALID_RESERVATION_STATE",
+          "CANCELLATION_NOT_ALLOWED",
+          "CANCELLATION_QUOTE_EXPIRED",
+          "CANCELLATION_QUOTE_STALE",
+          "CHECK_IN_NOT_ALLOWED",
+          "IDEMPOTENCY_CONFLICT",
+          "REQUEST_IN_PROGRESS",
+          "RATE_LIMITED",
+          "PAYMENT_PROVIDER_UNAVAILABLE",
+          "SERVICE_UNAVAILABLE",
+          "INTERNAL_ERROR"
+        ]
+      },
+      "ApiError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "requestId",
+          "details"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode"
+          },
+          "message": {
+            "type": "string",
+            "description": "Safe user-facing explanation. Never branch application logic on this text."
+          },
+          "requestId": {
+            "type": "string",
+            "description": "Correlation identifier for support; excludes credentials and payment details.",
+            "minLength": 1
+          },
+          "details": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "message"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "description": "Field path, for example guest.email or query.checkOut.",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string",
+                  "description": "Safe validation explanation.",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      },
+      "NotCheckedIn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "checkedInAt"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "NOT_CHECKED_IN"
+          },
+          "checkedInAt": {
+            "type": "null"
+          }
+        }
+      },
+      "CheckedIn": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "checkedInAt"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "CHECKED_IN"
+          },
+          "checkedInAt": {
+            "type": "string",
+            "description": "Successful check-in time in UTC.",
+            "format": "date-time",
+            "pattern": "Z$"
+          }
+        }
+      }
+    },
+    "examples": {
+      "AnonymousSession": {
+        "summary": "Anonymous Session",
+        "value": {
+          "user": null,
+          "csrfToken": "example-anonymous-csrf-token",
+          "expiresAt": null
+        }
+      },
+      "AuthenticatedSession": {
+        "summary": "Authenticated Session",
+        "value": {
+          "user": {
+            "id": "user_ana",
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "role": "GUEST",
+            "hotelIds": []
+          },
+          "csrfToken": "example-rotated-csrf-token",
+          "expiresAt": "2027-01-20T20:00:00Z"
+        }
+      },
+      "Hotel": {
+        "summary": "Hotel",
+        "value": {
+          "id": "hotel_barcelona",
+          "name": "Hotel Barcelona Centro",
+          "city": "Barcelona",
+          "country": "Spain",
+          "stars": 4,
+          "timeZone": "Europe/Madrid",
+          "checkInLocalTime": "15:00",
+          "checkOutLocalTime": "11:00",
+          "description": "Hotel no centro de Barcelona.",
+          "currency": "EUR",
+          "address": "Carrer Exemple 10, Barcelona",
+          "amenities": [
+            "Wi-Fi",
+            "Recepção 24 horas"
+          ],
+          "images": [
+            {
+              "url": "https://images.example.com/barcelona.jpg",
+              "alt": "Fachada do hotel"
+            }
+          ]
+        }
+      },
+      "HotelSearch": {
+        "summary": "Hotel Search",
+        "value": {
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "items": [
+            {
+              "hotel": {
+                "id": "hotel_barcelona",
+                "name": "Hotel Barcelona Centro",
+                "city": "Barcelona",
+                "country": "Spain",
+                "stars": 4,
+                "timeZone": "Europe/Madrid",
+                "checkInLocalTime": "15:00",
+                "checkOutLocalTime": "11:00",
+                "description": "Hotel no centro de Barcelona.",
+                "currency": "EUR",
+                "address": "Carrer Exemple 10, Barcelona",
+                "amenities": [
+                  "Wi-Fi",
+                  "Recepção 24 horas"
+                ],
+                "images": [
+                  {
+                    "url": "https://images.example.com/barcelona.jpg",
+                    "alt": "Fachada do hotel"
+                  }
+                ]
+              },
+              "startingAt": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            }
+          ],
+          "pagination": {
+            "page": 1,
+            "pageSize": 20,
+            "totalItems": 1,
+            "totalPages": 1
+          }
+        }
+      },
+      "NoHotels": {
+        "summary": "No Hotels",
+        "value": {
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "items": [],
+          "pagination": {
+            "page": 1,
+            "pageSize": 20,
+            "totalItems": 0,
+            "totalPages": 0
+          }
+        }
+      },
+      "RoomSearch": {
+        "summary": "Room Search",
+        "value": {
+          "hotelId": "hotel_barcelona",
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "items": [
+            {
+              "room": {
+                "id": "room_101",
+                "hotelId": "hotel_barcelona",
+                "name": "Quarto duplo",
+                "maxGuests": 2,
+                "description": "Quarto para duas pessoas.",
+                "beds": [
+                  {
+                    "type": "QUEEN",
+                    "quantity": 1
+                  }
+                ],
+                "amenities": [
+                  "Wi-Fi"
+                ],
+                "images": []
+              },
+              "price": {
+                "nightlyRates": [
+                  {
+                    "date": "2027-02-10",
+                    "accommodation": {
+                      "amount": 12000,
+                      "currency": "EUR"
+                    }
+                  },
+                  {
+                    "date": "2027-02-11",
+                    "accommodation": {
+                      "amount": 12000,
+                      "currency": "EUR"
+                    }
+                  }
+                ],
+                "subtotal": {
+                  "amount": 24000,
+                  "currency": "EUR"
+                },
+                "taxes": {
+                  "amount": 2400,
+                  "currency": "EUR"
+                },
+                "total": {
+                  "amount": 26400,
+                  "currency": "EUR"
+                }
+              }
+            }
+          ],
+          "pagination": {
+            "page": 1,
+            "pageSize": 20,
+            "totalItems": 1,
+            "totalPages": 1
+          }
+        }
+      },
+      "NoRooms": {
+        "summary": "No Rooms",
+        "value": {
+          "hotelId": "hotel_barcelona",
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "items": [],
+          "pagination": {
+            "page": 1,
+            "pageSize": 20,
+            "totalItems": 0,
+            "totalPages": 0
+          }
+        }
+      },
+      "CreateReservation": {
+        "summary": "Create Reservation",
+        "value": {
+          "hotelId": "hotel_barcelona",
+          "roomId": "room_101",
+          "checkIn": "2027-02-10",
+          "checkOut": "2027-02-12",
+          "guests": 2,
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          }
+        }
+      },
+      "HeldReservation": {
+        "summary": "Held Reservation",
+        "value": {
+          "id": "reservation_001",
+          "reference": "HM-2027-0001",
+          "status": "HELD",
+          "hotel": {
+            "id": "hotel_barcelona",
+            "name": "Hotel Barcelona Centro",
+            "city": "Barcelona",
+            "country": "Spain",
+            "stars": 4,
+            "timeZone": "Europe/Madrid",
+            "checkInLocalTime": "15:00",
+            "checkOutLocalTime": "11:00"
+          },
+          "room": {
+            "id": "room_101",
+            "hotelId": "hotel_barcelona",
+            "name": "Quarto duplo",
+            "maxGuests": 2
+          },
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          },
+          "quote": {
+            "id": "quote_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "price": {
+              "nightlyRates": [
+                {
+                  "date": "2027-02-10",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                },
+                {
+                  "date": "2027-02-11",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                }
+              ],
+              "subtotal": {
+                "amount": 24000,
+                "currency": "EUR"
+              },
+              "taxes": {
+                "amount": 2400,
+                "currency": "EUR"
+              },
+              "total": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            },
+            "cancellationPolicy": {
+              "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+              "freeCancellationUntil": "2027-02-08T14:00:00Z"
+            }
+          },
+          "holdExpiresAt": "2027-01-20T12:15:00Z",
+          "payment": null,
+          "refund": null,
+          "cancellation": null,
+          "checkIn": {
+            "status": "NOT_CHECKED_IN",
+            "checkedInAt": null
+          },
+          "actions": {
+            "canPay": true,
+            "canCancel": true,
+            "canCheckIn": false
+          },
+          "createdAt": "2027-01-20T12:00:00Z",
+          "updatedAt": "2027-01-20T12:00:00Z"
+        }
+      },
+      "PendingReservation": {
+        "summary": "Pending Reservation",
+        "value": {
+          "id": "reservation_001",
+          "reference": "HM-2027-0001",
+          "status": "PAYMENT_PENDING",
+          "hotel": {
+            "id": "hotel_barcelona",
+            "name": "Hotel Barcelona Centro",
+            "city": "Barcelona",
+            "country": "Spain",
+            "stars": 4,
+            "timeZone": "Europe/Madrid",
+            "checkInLocalTime": "15:00",
+            "checkOutLocalTime": "11:00"
+          },
+          "room": {
+            "id": "room_101",
+            "hotelId": "hotel_barcelona",
+            "name": "Quarto duplo",
+            "maxGuests": 2
+          },
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          },
+          "quote": {
+            "id": "quote_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "price": {
+              "nightlyRates": [
+                {
+                  "date": "2027-02-10",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                },
+                {
+                  "date": "2027-02-11",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                }
+              ],
+              "subtotal": {
+                "amount": 24000,
+                "currency": "EUR"
+              },
+              "taxes": {
+                "amount": 2400,
+                "currency": "EUR"
+              },
+              "total": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            },
+            "cancellationPolicy": {
+              "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+              "freeCancellationUntil": "2027-02-08T14:00:00Z"
+            }
+          },
+          "holdExpiresAt": "2027-01-20T12:15:00Z",
+          "payment": {
+            "id": "payment_001",
+            "reservationId": "reservation_001",
+            "status": "PENDING",
+            "amount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "checkoutUrl": "https://checkout.example.com/session_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "createdAt": "2027-01-20T12:02:00Z",
+            "updatedAt": "2027-01-20T12:02:00Z"
+          },
+          "refund": null,
+          "cancellation": null,
+          "checkIn": {
+            "status": "NOT_CHECKED_IN",
+            "checkedInAt": null
+          },
+          "actions": {
+            "canPay": false,
+            "canCancel": true,
+            "canCheckIn": false
+          },
+          "createdAt": "2027-01-20T12:00:00Z",
+          "updatedAt": "2027-01-20T12:02:00Z"
+        }
+      },
+      "ConfirmedReservation": {
+        "summary": "Confirmed Reservation",
+        "value": {
+          "id": "reservation_001",
+          "reference": "HM-2027-0001",
+          "status": "CONFIRMED",
+          "hotel": {
+            "id": "hotel_barcelona",
+            "name": "Hotel Barcelona Centro",
+            "city": "Barcelona",
+            "country": "Spain",
+            "stars": 4,
+            "timeZone": "Europe/Madrid",
+            "checkInLocalTime": "15:00",
+            "checkOutLocalTime": "11:00"
+          },
+          "room": {
+            "id": "room_101",
+            "hotelId": "hotel_barcelona",
+            "name": "Quarto duplo",
+            "maxGuests": 2
+          },
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          },
+          "quote": {
+            "id": "quote_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "price": {
+              "nightlyRates": [
+                {
+                  "date": "2027-02-10",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                },
+                {
+                  "date": "2027-02-11",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                }
+              ],
+              "subtotal": {
+                "amount": 24000,
+                "currency": "EUR"
+              },
+              "taxes": {
+                "amount": 2400,
+                "currency": "EUR"
+              },
+              "total": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            },
+            "cancellationPolicy": {
+              "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+              "freeCancellationUntil": "2027-02-08T14:00:00Z"
+            }
+          },
+          "holdExpiresAt": "2027-01-20T12:15:00Z",
+          "payment": {
+            "id": "payment_001",
+            "reservationId": "reservation_001",
+            "status": "SUCCEEDED",
+            "amount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "checkoutUrl": null,
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "createdAt": "2027-01-20T12:02:00Z",
+            "updatedAt": "2027-01-20T12:03:00Z"
+          },
+          "refund": null,
+          "cancellation": null,
+          "checkIn": {
+            "status": "NOT_CHECKED_IN",
+            "checkedInAt": null
+          },
+          "actions": {
+            "canPay": false,
+            "canCancel": true,
+            "canCheckIn": false
+          },
+          "createdAt": "2027-01-20T12:00:00Z",
+          "updatedAt": "2027-01-20T12:03:00Z"
+        }
+      },
+      "ExpiredReservation": {
+        "summary": "Expired Reservation",
+        "value": {
+          "id": "reservation_001",
+          "reference": "HM-2027-0001",
+          "status": "EXPIRED",
+          "hotel": {
+            "id": "hotel_barcelona",
+            "name": "Hotel Barcelona Centro",
+            "city": "Barcelona",
+            "country": "Spain",
+            "stars": 4,
+            "timeZone": "Europe/Madrid",
+            "checkInLocalTime": "15:00",
+            "checkOutLocalTime": "11:00"
+          },
+          "room": {
+            "id": "room_101",
+            "hotelId": "hotel_barcelona",
+            "name": "Quarto duplo",
+            "maxGuests": 2
+          },
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          },
+          "quote": {
+            "id": "quote_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "price": {
+              "nightlyRates": [
+                {
+                  "date": "2027-02-10",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                },
+                {
+                  "date": "2027-02-11",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                }
+              ],
+              "subtotal": {
+                "amount": 24000,
+                "currency": "EUR"
+              },
+              "taxes": {
+                "amount": 2400,
+                "currency": "EUR"
+              },
+              "total": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            },
+            "cancellationPolicy": {
+              "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+              "freeCancellationUntil": "2027-02-08T14:00:00Z"
+            }
+          },
+          "holdExpiresAt": "2027-01-20T12:15:00Z",
+          "payment": null,
+          "refund": null,
+          "cancellation": null,
+          "checkIn": {
+            "status": "NOT_CHECKED_IN",
+            "checkedInAt": null
+          },
+          "actions": {
+            "canPay": false,
+            "canCancel": false,
+            "canCheckIn": false
+          },
+          "createdAt": "2027-01-20T12:00:00Z",
+          "updatedAt": "2027-01-20T12:15:00Z"
+        }
+      },
+      "FailedReservation": {
+        "summary": "Failed Reservation",
+        "value": {
+          "id": "reservation_001",
+          "reference": "HM-2027-0001",
+          "status": "FAILED",
+          "hotel": {
+            "id": "hotel_barcelona",
+            "name": "Hotel Barcelona Centro",
+            "city": "Barcelona",
+            "country": "Spain",
+            "stars": 4,
+            "timeZone": "Europe/Madrid",
+            "checkInLocalTime": "15:00",
+            "checkOutLocalTime": "11:00"
+          },
+          "room": {
+            "id": "room_101",
+            "hotelId": "hotel_barcelona",
+            "name": "Quarto duplo",
+            "maxGuests": 2
+          },
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          },
+          "quote": {
+            "id": "quote_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "price": {
+              "nightlyRates": [
+                {
+                  "date": "2027-02-10",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                },
+                {
+                  "date": "2027-02-11",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                }
+              ],
+              "subtotal": {
+                "amount": 24000,
+                "currency": "EUR"
+              },
+              "taxes": {
+                "amount": 2400,
+                "currency": "EUR"
+              },
+              "total": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            },
+            "cancellationPolicy": {
+              "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+              "freeCancellationUntil": "2027-02-08T14:00:00Z"
+            }
+          },
+          "holdExpiresAt": "2027-01-20T12:15:00Z",
+          "payment": {
+            "id": "payment_001",
+            "reservationId": "reservation_001",
+            "status": "FAILED",
+            "amount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "checkoutUrl": null,
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "createdAt": "2027-01-20T12:02:00Z",
+            "updatedAt": "2027-01-20T12:03:00Z"
+          },
+          "refund": null,
+          "cancellation": null,
+          "checkIn": {
+            "status": "NOT_CHECKED_IN",
+            "checkedInAt": null
+          },
+          "actions": {
+            "canPay": false,
+            "canCancel": false,
+            "canCheckIn": false
+          },
+          "createdAt": "2027-01-20T12:00:00Z",
+          "updatedAt": "2027-01-20T12:03:00Z"
+        }
+      },
+      "CancelledReservation": {
+        "summary": "Cancelled Reservation",
+        "value": {
+          "id": "reservation_001",
+          "reference": "HM-2027-0001",
+          "status": "CANCELLED",
+          "hotel": {
+            "id": "hotel_barcelona",
+            "name": "Hotel Barcelona Centro",
+            "city": "Barcelona",
+            "country": "Spain",
+            "stars": 4,
+            "timeZone": "Europe/Madrid",
+            "checkInLocalTime": "15:00",
+            "checkOutLocalTime": "11:00"
+          },
+          "room": {
+            "id": "room_101",
+            "hotelId": "hotel_barcelona",
+            "name": "Quarto duplo",
+            "maxGuests": 2
+          },
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          },
+          "quote": {
+            "id": "quote_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "price": {
+              "nightlyRates": [
+                {
+                  "date": "2027-02-10",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                },
+                {
+                  "date": "2027-02-11",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                }
+              ],
+              "subtotal": {
+                "amount": 24000,
+                "currency": "EUR"
+              },
+              "taxes": {
+                "amount": 2400,
+                "currency": "EUR"
+              },
+              "total": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            },
+            "cancellationPolicy": {
+              "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+              "freeCancellationUntil": "2027-02-08T14:00:00Z"
+            }
+          },
+          "holdExpiresAt": "2027-01-20T12:15:00Z",
+          "payment": {
+            "id": "payment_001",
+            "reservationId": "reservation_001",
+            "status": "SUCCEEDED",
+            "amount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "checkoutUrl": null,
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "createdAt": "2027-01-20T12:02:00Z",
+            "updatedAt": "2027-01-20T12:03:00Z"
+          },
+          "refund": {
+            "id": "refund_001",
+            "paymentId": "payment_001",
+            "reason": "CANCELLATION",
+            "status": "PENDING",
+            "amount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "createdAt": "2027-01-25T10:01:00Z",
+            "updatedAt": "2027-01-25T10:01:00Z"
+          },
+          "cancellation": {
+            "cancelledAt": "2027-01-25T10:01:00Z",
+            "fee": {
+              "amount": 0,
+              "currency": "EUR"
+            },
+            "refundAmount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "reason": "Mudança de planos"
+          },
+          "checkIn": {
+            "status": "NOT_CHECKED_IN",
+            "checkedInAt": null
+          },
+          "actions": {
+            "canPay": false,
+            "canCancel": false,
+            "canCheckIn": false
+          },
+          "createdAt": "2027-01-20T12:00:00Z",
+          "updatedAt": "2027-01-25T10:01:00Z"
+        }
+      },
+      "FailedRefundReservation": {
+        "summary": "Failed Refund Reservation",
+        "value": {
+          "id": "reservation_001",
+          "reference": "HM-2027-0001",
+          "status": "CANCELLED",
+          "hotel": {
+            "id": "hotel_barcelona",
+            "name": "Hotel Barcelona Centro",
+            "city": "Barcelona",
+            "country": "Spain",
+            "stars": 4,
+            "timeZone": "Europe/Madrid",
+            "checkInLocalTime": "15:00",
+            "checkOutLocalTime": "11:00"
+          },
+          "room": {
+            "id": "room_101",
+            "hotelId": "hotel_barcelona",
+            "name": "Quarto duplo",
+            "maxGuests": 2
+          },
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          },
+          "quote": {
+            "id": "quote_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "price": {
+              "nightlyRates": [
+                {
+                  "date": "2027-02-10",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                },
+                {
+                  "date": "2027-02-11",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                }
+              ],
+              "subtotal": {
+                "amount": 24000,
+                "currency": "EUR"
+              },
+              "taxes": {
+                "amount": 2400,
+                "currency": "EUR"
+              },
+              "total": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            },
+            "cancellationPolicy": {
+              "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+              "freeCancellationUntil": "2027-02-08T14:00:00Z"
+            }
+          },
+          "holdExpiresAt": "2027-01-20T12:15:00Z",
+          "payment": {
+            "id": "payment_001",
+            "reservationId": "reservation_001",
+            "status": "SUCCEEDED",
+            "amount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "checkoutUrl": null,
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "createdAt": "2027-01-20T12:02:00Z",
+            "updatedAt": "2027-01-20T12:03:00Z"
+          },
+          "refund": {
+            "id": "refund_001",
+            "paymentId": "payment_001",
+            "reason": "CANCELLATION",
+            "status": "FAILED",
+            "amount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "createdAt": "2027-01-25T10:01:00Z",
+            "updatedAt": "2027-01-25T10:02:00Z"
+          },
+          "cancellation": {
+            "cancelledAt": "2027-01-25T10:01:00Z",
+            "fee": {
+              "amount": 0,
+              "currency": "EUR"
+            },
+            "refundAmount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "reason": "Mudança de planos"
+          },
+          "checkIn": {
+            "status": "NOT_CHECKED_IN",
+            "checkedInAt": null
+          },
+          "actions": {
+            "canPay": false,
+            "canCancel": false,
+            "canCheckIn": false
+          },
+          "createdAt": "2027-01-20T12:00:00Z",
+          "updatedAt": "2027-01-25T10:02:00Z"
+        }
+      },
+      "CheckedInReservation": {
+        "summary": "Checked In Reservation",
+        "value": {
+          "id": "reservation_001",
+          "reference": "HM-2027-0001",
+          "status": "CONFIRMED",
+          "hotel": {
+            "id": "hotel_barcelona",
+            "name": "Hotel Barcelona Centro",
+            "city": "Barcelona",
+            "country": "Spain",
+            "stars": 4,
+            "timeZone": "Europe/Madrid",
+            "checkInLocalTime": "15:00",
+            "checkOutLocalTime": "11:00"
+          },
+          "room": {
+            "id": "room_101",
+            "hotelId": "hotel_barcelona",
+            "name": "Quarto duplo",
+            "maxGuests": 2
+          },
+          "stay": {
+            "checkIn": "2027-02-10",
+            "checkOut": "2027-02-12",
+            "guests": 2,
+            "nights": 2
+          },
+          "guest": {
+            "fullName": "Ana Silva",
+            "email": "ana@example.com",
+            "phone": "+34600111222"
+          },
+          "quote": {
+            "id": "quote_001",
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "price": {
+              "nightlyRates": [
+                {
+                  "date": "2027-02-10",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                },
+                {
+                  "date": "2027-02-11",
+                  "accommodation": {
+                    "amount": 12000,
+                    "currency": "EUR"
+                  }
+                }
+              ],
+              "subtotal": {
+                "amount": 24000,
+                "currency": "EUR"
+              },
+              "taxes": {
+                "amount": 2400,
+                "currency": "EUR"
+              },
+              "total": {
+                "amount": 26400,
+                "currency": "EUR"
+              }
+            },
+            "cancellationPolicy": {
+              "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+              "freeCancellationUntil": "2027-02-08T14:00:00Z"
+            }
+          },
+          "holdExpiresAt": "2027-01-20T12:15:00Z",
+          "payment": {
+            "id": "payment_001",
+            "reservationId": "reservation_001",
+            "status": "SUCCEEDED",
+            "amount": {
+              "amount": 26400,
+              "currency": "EUR"
+            },
+            "checkoutUrl": null,
+            "expiresAt": "2027-01-20T12:15:00Z",
+            "createdAt": "2027-01-20T12:02:00Z",
+            "updatedAt": "2027-01-20T12:03:00Z"
+          },
+          "refund": null,
+          "cancellation": null,
+          "checkIn": {
+            "status": "CHECKED_IN",
+            "checkedInAt": "2027-02-10T14:05:00Z"
+          },
+          "actions": {
+            "canPay": false,
+            "canCancel": false,
+            "canCheckIn": false
+          },
+          "createdAt": "2027-01-20T12:00:00Z",
+          "updatedAt": "2027-02-10T14:05:00Z"
+        }
+      },
+      "Reservations": {
+        "summary": "Reservations",
+        "value": {
+          "items": [
+            {
+              "id": "reservation_001",
+              "reference": "HM-2027-0001",
+              "status": "CONFIRMED",
+              "hotel": {
+                "id": "hotel_barcelona",
+                "name": "Hotel Barcelona Centro",
+                "city": "Barcelona",
+                "country": "Spain",
+                "stars": 4,
+                "timeZone": "Europe/Madrid",
+                "checkInLocalTime": "15:00",
+                "checkOutLocalTime": "11:00"
+              },
+              "room": {
+                "id": "room_101",
+                "hotelId": "hotel_barcelona",
+                "name": "Quarto duplo",
+                "maxGuests": 2
+              },
+              "stay": {
+                "checkIn": "2027-02-10",
+                "checkOut": "2027-02-12",
+                "guests": 2,
+                "nights": 2
+              },
+              "guest": {
+                "fullName": "Ana Silva",
+                "email": "ana@example.com",
+                "phone": "+34600111222"
+              },
+              "quote": {
+                "id": "quote_001",
+                "expiresAt": "2027-01-20T12:15:00Z",
+                "price": {
+                  "nightlyRates": [
+                    {
+                      "date": "2027-02-10",
+                      "accommodation": {
+                        "amount": 12000,
+                        "currency": "EUR"
+                      }
+                    },
+                    {
+                      "date": "2027-02-11",
+                      "accommodation": {
+                        "amount": 12000,
+                        "currency": "EUR"
+                      }
+                    }
+                  ],
+                  "subtotal": {
+                    "amount": 24000,
+                    "currency": "EUR"
+                  },
+                  "taxes": {
+                    "amount": 2400,
+                    "currency": "EUR"
+                  },
+                  "total": {
+                    "amount": 26400,
+                    "currency": "EUR"
+                  }
+                },
+                "cancellationPolicy": {
+                  "summary": "Cancelamento gratuito até 8 de fevereiro às 15:00 no fuso do hotel; depois, taxa de uma diária (120,00 EUR), com reembolso do restante pago. Cancelamento indisponível após check-in.",
+                  "freeCancellationUntil": "2027-02-08T14:00:00Z"
+                }
+              },
+              "holdExpiresAt": "2027-01-20T12:15:00Z",
+              "payment": {
+                "id": "payment_001",
+                "reservationId": "reservation_001",
+                "status": "SUCCEEDED",
+                "amount": {
+                  "amount": 26400,
+                  "currency": "EUR"
+                },
+                "checkoutUrl": null,
+                "expiresAt": "2027-01-20T12:15:00Z",
+                "createdAt": "2027-01-20T12:02:00Z",
+                "updatedAt": "2027-01-20T12:03:00Z"
+              },
+              "refund": null,
+              "cancellation": null,
+              "checkIn": {
+                "status": "NOT_CHECKED_IN",
+                "checkedInAt": null
+              },
+              "actions": {
+                "canPay": false,
+                "canCancel": true,
+                "canCheckIn": false
+              },
+              "createdAt": "2027-01-20T12:00:00Z",
+              "updatedAt": "2027-01-20T12:03:00Z"
+            }
+          ],
+          "pagination": {
+            "page": 1,
+            "pageSize": 20,
+            "totalItems": 1,
+            "totalPages": 1
+          }
+        }
+      },
+      "NoReservations": {
+        "summary": "No Reservations",
+        "value": {
+          "items": [],
+          "pagination": {
+            "page": 1,
+            "pageSize": 20,
+            "totalItems": 0,
+            "totalPages": 0
+          }
+        }
+      },
+      "PendingPayment": {
+        "summary": "Pending Payment",
+        "value": {
+          "id": "payment_001",
+          "reservationId": "reservation_001",
+          "status": "PENDING",
+          "amount": {
+            "amount": 26400,
+            "currency": "EUR"
+          },
+          "checkoutUrl": "https://checkout.example.com/session_001",
+          "expiresAt": "2027-01-20T12:15:00Z",
+          "createdAt": "2027-01-20T12:02:00Z",
+          "updatedAt": "2027-01-20T12:02:00Z"
+        }
+      },
+      "PaymentBeingCreated": {
+        "summary": "Payment Being Created",
+        "value": {
+          "id": "payment_001",
+          "reservationId": "reservation_001",
+          "status": "PENDING",
+          "amount": {
+            "amount": 26400,
+            "currency": "EUR"
+          },
+          "checkoutUrl": null,
+          "expiresAt": null,
+          "createdAt": "2027-01-20T12:02:00Z",
+          "updatedAt": "2027-01-20T12:02:00Z"
+        }
+      },
+      "SuccessfulPayment": {
+        "summary": "Successful Payment",
+        "value": {
+          "id": "payment_001",
+          "reservationId": "reservation_001",
+          "status": "SUCCEEDED",
+          "amount": {
+            "amount": 26400,
+            "currency": "EUR"
+          },
+          "checkoutUrl": null,
+          "expiresAt": "2027-01-20T12:15:00Z",
+          "createdAt": "2027-01-20T12:02:00Z",
+          "updatedAt": "2027-01-20T12:03:00Z"
+        }
+      },
+      "FailedPayment": {
+        "summary": "Failed Payment",
+        "value": {
+          "id": "payment_001",
+          "reservationId": "reservation_001",
+          "status": "FAILED",
+          "amount": {
+            "amount": 26400,
+            "currency": "EUR"
+          },
+          "checkoutUrl": null,
+          "expiresAt": "2027-01-20T12:15:00Z",
+          "createdAt": "2027-01-20T12:02:00Z",
+          "updatedAt": "2027-01-20T12:03:00Z"
+        }
+      },
+      "ExpiredPayment": {
+        "summary": "Expired Payment",
+        "value": {
+          "id": "payment_001",
+          "reservationId": "reservation_001",
+          "status": "EXPIRED",
+          "amount": {
+            "amount": 26400,
+            "currency": "EUR"
+          },
+          "checkoutUrl": null,
+          "expiresAt": "2027-01-20T12:15:00Z",
+          "createdAt": "2027-01-20T12:02:00Z",
+          "updatedAt": "2027-01-20T12:15:00Z"
+        }
+      },
+      "CancellationQuote": {
+        "summary": "Cancellation Quote",
+        "value": {
+          "id": "cancellation_quote_001",
+          "reservationId": "reservation_001",
+          "expiresAt": "2027-01-25T10:05:00Z",
+          "fee": {
+            "amount": 0,
+            "currency": "EUR"
+          },
+          "refund": {
+            "amount": 26400,
+            "currency": "EUR"
+          }
+        }
+      },
+      "InvalidInput": {
+        "summary": "Invalid Input",
+        "value": {
+          "code": "VALIDATION_ERROR",
+          "message": "Revise os campos indicados.",
+          "requestId": "req_01_demo",
+          "details": [
+            {
+              "field": "guest.email",
+              "message": "Informe um e-mail válido."
+            }
+          ]
+        }
+      },
+      "Unauthenticated": {
+        "summary": "Unauthenticated",
+        "value": {
+          "code": "UNAUTHENTICATED",
+          "message": "Entre na sua conta para continuar.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "InvalidCredentials": {
+        "summary": "Invalid Credentials",
+        "value": {
+          "code": "INVALID_CREDENTIALS",
+          "message": "E-mail ou senha inválidos.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "Forbidden": {
+        "summary": "Forbidden",
+        "value": {
+          "code": "FORBIDDEN",
+          "message": "Ação não permitida para esta conta.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "CsrfInvalid": {
+        "summary": "Csrf Invalid",
+        "value": {
+          "code": "CSRF_INVALID",
+          "message": "Atualize a sessão antes de tentar novamente.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "NotFound": {
+        "summary": "Not Found",
+        "value": {
+          "code": "NOT_FOUND",
+          "message": "Recurso não encontrado.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "RoomUnavailable": {
+        "summary": "Room Unavailable",
+        "value": {
+          "code": "ROOM_UNAVAILABLE",
+          "message": "O quarto não está mais disponível para essas datas.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "HoldExpired": {
+        "summary": "Hold Expired",
+        "value": {
+          "code": "HOLD_EXPIRED",
+          "message": "O prazo da reserva temporária expirou. Escolha um quarto novamente.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "CancellationStale": {
+        "summary": "Cancellation Stale",
+        "value": {
+          "code": "CANCELLATION_QUOTE_STALE",
+          "message": "As condições mudaram. Revise as novas condições antes de cancelar.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "RequestInProgress": {
+        "summary": "Request In Progress",
+        "value": {
+          "code": "REQUEST_IN_PROGRESS",
+          "message": "A solicitação anterior ainda está em processamento.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "InvalidStay": {
+        "summary": "Invalid Stay",
+        "value": {
+          "code": "INVALID_STAY",
+          "message": "A saída deve ser posterior à entrada.",
+          "requestId": "req_01_demo",
+          "details": [
+            {
+              "field": "checkOut",
+              "message": "Escolha uma data posterior à entrada."
+            }
+          ]
+        }
+      },
+      "RateLimited": {
+        "summary": "Rate Limited",
+        "value": {
+          "code": "RATE_LIMITED",
+          "message": "Aguarde antes de tentar novamente.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "InternalError": {
+        "summary": "Internal Error",
+        "value": {
+          "code": "INTERNAL_ERROR",
+          "message": "Não foi possível concluir a solicitação.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      },
+      "Unavailable": {
+        "summary": "Unavailable",
+        "value": {
+          "code": "PAYMENT_PROVIDER_UNAVAILABLE",
+          "message": "Pagamento temporariamente indisponível. Tente novamente com a mesma chave.",
+          "requestId": "req_01_demo",
+          "details": []
+        }
+      }
+    }
+  }
+}

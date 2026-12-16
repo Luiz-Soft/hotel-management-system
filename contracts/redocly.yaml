@@ -1,0 +1,12 @@
+extends:
+  - recommended
+rules:
+  no-unresolved-refs: error
+  operation-operationId-unique: error
+  operation-4xx-response: error
+  security-defined: error
+  no-invalid-media-type-examples: error
+  no-invalid-schema-examples: error
+  no-unused-components: error
+  info-license-strict: error
+  no-illogical-composition-keywords: error

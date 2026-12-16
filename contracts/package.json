@@ -1,0 +1,36 @@
+{
+  "name": "@hotel-management/api-contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Design-stage OpenAPI contract and generated TypeScript types for Hotel Management.",
+  "license": "UNLICENSED",
+  "types": "./api.d.ts",
+  "exports": {
+    ".": {
+      "types": "./api.d.ts"
+    },
+    "./openapi.json": "./openapi.json"
+  },
+  "files": [
+    "api.d.ts",
+    "openapi.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.13.0",
+    "npm": ">=10"
+  },
+  "scripts": {
+    "lint": "redocly lint openapi.json --config redocly.yaml",
+    "generate": "openapi-typescript openapi.json --output api.d.ts",
+    "check:generated": "openapi-typescript openapi.json --output api.d.ts --check",
+    "typecheck": "tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target ES2023 api.d.ts examples/requests.ts",
+    "check": "npm run lint && npm run check:generated && npm run typecheck"
+  },
+  "devDependencies": {
+    "@redocly/cli": "^2.0.0",
+    "openapi-typescript": "^7.0.0",
+    "typescript": "^5.9.3"
+  }
+}
